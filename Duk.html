@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Shop Inventory and Sales Tracker</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        h2 { color: #333; }
+        form { margin-bottom: 20px; }
+        input, select, button { margin: 5px; padding: 8px; }
+        table { border-collapse: collapse; width: 100%; margin-bottom: 20px; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+        th { background-color: #f2f2f2; }
+        button { background-color: #4CAF50; color: white; border: none; cursor: pointer; }
+        button:hover { background-color: #45a049; }
+        #import-btn { background-color: #2196F3; }
+        #import-btn:hover { background-color: #0b7dda; }
+        #sale-btn { background-color: #f44336; }
+        #sale-btn:hover { background-color: #da190b; }
+        #csv-import-btn { background-color: #FF9800; }
+        #csv-import-btn:hover { background-color: #F57C00; }
+        .error { color: red; font-size: 14px; }
+        #logout-btn { background: #f44336; color: white; border: none; padding: 10px; margin: 10px; float: right; cursor: pointer; }
+        #import-success { color: green; font-size: 14px; }
+        .daily-total { background-color: #e8f5e8; font-weight: bold; }
+        .grand-total { background-color: #f0f8ff; font-weight: bold; }
+    </style>
+    <!-- Firebase SDK -->
+    <script src="https://www.gstatic.com/firebasejs/10.13.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.13.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.13.1/firebase-database-compat.js"></script>
+</head>
+<body>
+    <h1>Shop Inventory and Sales Tracker</h1>
+    
+    <section id="login-section" style="display: block;">
+        <h2>Login (Owner or Seller)</h2>
+        <input type="email" id="login-email" placeholder="Email (e.g., owner@shop.com)" required>
+        <input type="password" id="login-password" placeholder="Password" required>
+        <button id="login-btn">Login</button>
+        <div id="login-error" class="error"></div>
+    </section>
+
+    <section id="add-product-section" style="display: none;">
+        <h2>Add New Product</h2>
+        <form id="add-product-form">
+            <input type="text" id="prod-name" placeholder="Product Name" required>
+            <input type="number" id="init-qty" placeholder="Initial Quantity" min="0" required>
+            <button type="submit">Add Product</button>
+        </form>
+        <div id="add-error" class="error"></div>
+    </section>
+
+    <!-- New Owner-Only Bulk Import Section -->
+    <section id="bulk-import-section" style="display: none;">
+        <h2>Import New Products (Bulk CSV - Owner Only)</h2>
+        <p>Upload a CSV file with columns: <strong>name</strong> (product name), <strong>initialQty</strong> (starting quantity). Example:</p>
+        <pre>name,initialQty
+        Apple,100
+        Banana,50</pre>
+        <input type="file" id="csv-file" accept=".csv" required>
+        <button id="csv-import-btn">Import CSV</button>
+        <div id="csv-import-error" class="error"></div>
+        <div id="import-success"></div>
+    </section>
+
+    <section id="products-section" style="display: none;">
+        <h2>Products Inventory</h2>
+        <table id="products-table">
+            <thead>
+                <tr>
+                    <th>Product Name</th>
+                    <th>Initial Stock</th>
+                    <th>Total Imported</th>
+                    <th>Total Sold</th>
+                    <th>Current Stock</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </section>
+
+    <section id="import-section" style="display: none;">
+        <h2>Import Stock (Owner Only)</h2>
+        <select id="import-prod">
+            <option value="">Select Product</option>
+        </select>
+        <input type="number" id="import-qty" placeholder="Quantity to Import" min="1">
+        <button id="import-btn">Import</button>
+        <div id="import-error" class="error"></div>
+        <p id="import-note" style="color:orange; display:none;">Seller view: Cannot import stock.</p>
+    </section>
+
+    <section id="sales-section" style="display: none;">
+        <h2>Record Sale</h2>
+        <select id="sale-prod">
+            <option value="">Select Product</option>
+        </select>
+        <input type="number" id="sale-qty" placeholder="Quantity Sold" min="1">
+        <input type="number" id="sale-price" placeholder="Price per Unit" min="0" step="0.01" required>
+        <input type="date" id="sale-date">
+        <button id="sale-btn">Record Sale</button>
+        <div id="sale-error" class="error"></div>
+    </section>
+
+    <section id="daily-sales-section" style="display: none;">
+        <h2>Daily Sales Summary</h2>
+        <p>Detailed sales per product per day, with daily totals and grand total at bottom.</p>
+        <table id="daily-sales-table">
+            <thead>
+                <tr>
+                    <th>Date</th>
+                    <th>Product</th>
+                    <th>Qty Sold</th>
+                    <th>Price per Unit</th>
+                    <th>Subtotal</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </section>
+
+    <button id="logout-btn" style="display: none;">Logout</button>
+
+    <script>
+        // Your Firebase config (pasted from what you shared)
+        const firebaseConfig = {
+            apiKey: "AIzaSyDQLiwT9lBT41UEu8itnr7ZGLNUEKx35cU",
+            authDomain: "shopinventorytracker2025.firebaseapp.com",
+            databaseURL: "https://shopinventorytracker2025-default-rtdb.firebaseio.com",
+            projectId: "shopinventorytracker2025",
+            storageBucket: "shopinventorytracker2025.firebasestorage.app",
+            messagingSenderId: "1058052090735",
+            appId: "1:1058052090735:web:204fd698dbf5593cf9d69a",
+            measurementId: "G-DTWRTR5L37"
+        };
+
+        // Initialize Firebase
+        firebase.initializeApp(firebaseConfig);
+        const auth = firebase.auth();
+        const database = firebase.database();
+
+        // Role-based access
+        const ROLES = { OWNER: 'owner', SELLER: 'seller' };
+        let currentUserRole = null;
+        let currentUser = null;
+
+        // Data refs
+        const productsRef = database.ref('products');
+        const importsRef = database.ref('imports');
+        const salesRef = database.ref('sales');
+
+        // Auth state listener
+        auth.onAuthStateChanged(user => {
+            currentUser = user;
+            if (user) {
+                database.ref(`users/${user.uid}/role`).once('value').then(snapshot => {
+                    currentUserRole = snapshot.val() || ROLES.SELLER;
+                    // Debug log: Check console after login
+                    console.log('Role loaded for user ' + user.email + ':', currentUserRole);
+                    document.getElementById('login-section').style.display = 'none';
+                    document.querySelectorAll('section:not(#login-section), #logout-btn').forEach(el => el.style.display = 'block');
+                    
+                    if (currentUserRole === ROLES.SELLER) {
+                        document.getElementById('add-product-section').style.display = 'none';
+                        document.getElementById('bulk-import-section').style.display = 'none';
+                        document.getElementById('import-section').style.display = 'none'; // Hide import for seller
+                        // Add notes for seller
+                        document.getElementById('add-product-section').insertAdjacentHTML('beforeend', '<p style="color:orange;">Seller view: Cannot add products.</p>');
+                        document.getElementById('import-section').insertAdjacentHTML('beforeend', '<p id="import-note" style="color:orange;">Seller view: Cannot import stock.</p>');
+                        document.getElementById('import-note').style.display = 'block';
+                    } else {
+                        // Owner: Show all
+                        document.getElementById('add-product-section').style.display = 'block';
+                        document.getElementById('bulk-import-section').style.display = 'block';
+                        document.getElementById('import-section').style.display = 'block';
+                        document.getElementById('import-note').style.display = 'none';
+                    }
+                    loadData();
+                });
+            } else {
+                currentUserRole = null;
+                document.getElementById('login-section').style.display = 'block';
+                document.querySelectorAll('section:not(#login-section), #logout-btn').forEach(el => el.style.display = 'none');
+            }
+        });
+
+        // Login
+        document.getElementById('login-btn').addEventListener('click', () => {
+            const email = document.getElementById('login-email').value;
+            const password = document.getElementById('login-password').value;
+            const errorDiv = document.getElementById('login-error');
+            auth.signInWithEmailAndPassword(email, password).catch(err => errorDiv.textContent = err.message);
+        });
+
+        // Logout
+        document.getElementById('logout-btn').addEventListener('click', () => auth.signOut());
+
+        // Data handling
+        let products = [], sales = [], importsData = [];
+
+        function loadData() {
+            productsRef.on('value', snap => { products = snap.val() ? Object.values(snap.val()) : []; populateSelects(); renderProductsTable(); });
+            salesRef.on('value', snap => { sales = snap.val() ? Object.values(snap.val()) : []; renderDailySalesTable(); });
+            importsRef.on('value', snap => { importsData = snap.val() ? Object.values(snap.val()) : []; renderProductsTable(); });
+        }
+
+        function saveData(ref, data) {
+            ref.push(data);
+        }
+
+        function findProductIndex(name) { return products.findIndex(p => p.name === name); }
+
+        function getTotalForProduct(arr, productName, key = 'qty') {
+            return arr.filter(item => item.product === productName).reduce((sum, item) => sum + (item[key] || 0), 0);
+        }
+
+        function getCurrentStock(productName) {
+            const index = findProductIndex(productName);
+            if (index === -1) return 0;
+            const initial = products[index].initialQty;
+            const imported = getTotalForProduct(importsData, productName);
+            const sold = getTotalForProduct(sales, productName);
+            return initial + imported - sold;
+        }
+
+        function populateSelects() {
+            ['import-prod', 'sale-prod'].forEach(id => {
+                const select = document.getElementById(id);
+                select.innerHTML = '<option value="">Select Product</option>';
+                products.forEach(p => {
+                    const opt = document.createElement('option');
+                    opt.value = opt.textContent = p.name;
+                    select.appendChild(opt);
+                });
+            });
+        }
+
+        function renderProductsTable() {
+            const tbody = document.querySelector('#products-table tbody');
+            tbody.innerHTML = '';
+            products.forEach(p => {
+                const imported = getTotalForProduct(importsData, p.name);
+                const sold = getTotalForProduct(sales, p.name);
+                const current = getCurrentStock(p.name);
+                const row = tbody.insertRow();
+                row.insertCell(0).textContent = p.name;
+                row.insertCell(1).textContent = p.initialQty;
+                row.insertCell(2).textContent = imported;
+                row.insertCell(3).textContent = sold;
+                row.insertCell(4).textContent = current;
+            });
+        }
+
+        function renderDailySalesTable() {
+            // Group sales by date, then by product
+            const dailySales = {};
+            let grandTotalUnits = 0;
+            let grandTotalRevenue = 0;
+
+            sales.forEach(sale => {
+                const date = sale.date;
+                if (!dailySales[date]) {
+                    dailySales[date] = { productSales: {}, date: date };
+                }
+                const product = sale.product;
+                if (!dailySales[date].productSales[product]) {
+                    dailySales[date].productSales[product] = { qty: 0, revenue: 0, price: sale.price };  // Assume same price per product per day; use last for display
+                }
+                dailySales[date].productSales[product].qty += sale.qty;
+                dailySales[date].productSales[product].revenue += sale.qty * sale.price;
+                grandTotalUnits += sale.qty;
+                grandTotalRevenue += sale.qty * sale.price;
+            });
+
+            const tbody = document.querySelector('#daily-sales-table tbody');
+            tbody.innerHTML = '';
+
+            // Sort dates descending (most recent first)
+            const sortedDates = Object.keys(dailySales).sort((a, b) => new Date(b) - new Date(a));
+
+            sortedDates.forEach(date => {
+                const dayData = dailySales[date];
+                const dayProducts = Object.entries(dayData.productSales);
+                let dayTotalUnits = 0;
+                let dayTotalRevenue = 0;
+
+                // Add rows for each product sold that day
+                dayProducts.forEach(([product, data]) => {
+                    const row = tbody.insertRow();
+                    row.insertCell(0).textContent = new Date(date).toLocaleDateString();
+                    row.insertCell(1).textContent = product;
+                    row.insertCell(2).textContent = data.qty;
+                    row.insertCell(3).textContent = data.price.toFixed(2);
+                    row.insertCell(4).textContent = data.revenue.toFixed(2);
+                    dayTotalUnits += data.qty;
+                    dayTotalRevenue += data.revenue;
+                });
+
+                // Add daily total row
+                if (dayProducts.length > 0) {
+                    const totalRow = tbody.insertRow();
+                    totalRow.classList.add('daily-total');
+                    totalRow.insertCell(0).textContent = '';
+                    totalRow.insertCell(1).textContent = 'Daily Total';
+                    totalRow.insertCell(2).textContent = dayTotalUnits;
+                    totalRow.insertCell(3).textContent = '';
+                    totalRow.insertCell(4).textContent = dayTotalRevenue.toFixed(2);
+                }
+            });
+
+            // Add grand total row at bottom
+            if (Object.keys(dailySales).length > 0) {
+                const grandRow = tbody.insertRow();
+                grandRow.classList.add('grand-total');
+                grandRow.insertCell(0).textContent = 'Grand Total';
+                grandRow.insertCell(1).textContent = '';
+                grandRow.insertCell(2).textContent = grandTotalUnits;
+                grandRow.insertCell(3).textContent = '';
+                grandRow.insertCell(4).textContent = grandTotalRevenue.toFixed(2);
+            }
+        }
+
+        // Single Product Add (Owner only)
+        document.getElementById('add-product-form').addEventListener('submit', e => {
+            if (currentUserRole !== ROLES.OWNER) return;
+            e.preventDefault();
+            const name = document.getElementById('prod-name').value.trim();
+            const qty = parseInt(document.getElementById('init-qty').value);
+            const error = document.getElementById('add-error');
+            if (!name || qty < 0 || findProductIndex(name) !== -1) {
+                error.textContent = 'Invalid: Unique name, qty >= 0.';
+                return;
+            }
+            saveData(productsRef, { name, initialQty: qty });
+            document.getElementById('add-product-form').reset();
+            error.textContent = '';
+        });
+
+        // Bulk CSV Import (Owner only)
+        document.getElementById('csv-import-btn').addEventListener('click', () => {
+            if (currentUserRole !== ROLES.OWNER) return;
+            const fileInput = document.getElementById('csv-file');
+            const file = fileInput.files[0];
+            const error = document.getElementById('csv-import-error');
+            const success = document.getElementById('import-success');
+            if (!file) {
+                error.textContent = 'Please select a CSV file.';
+                return;
+            }
+            if (!file.name.endsWith('.csv')) {
+                error.textContent = 'File must be a CSV.';
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const csv = e.target.result;
+                const lines = csv.split('\n').map(line => line.trim()).filter(line => line);
+                if (lines.length < 2) { // Header + at least one row
+                    error.textContent = 'CSV must have header and at least one data row.';
+                    return;
+                }
+
+                const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+                if (headers[0] !== 'name' || headers[1] !== 'initialqty') {
+                    error.textContent = 'CSV must have columns: name, initialQty';
+                    return;
+                }
+
+                let importedCount = 0;
+                for (let i = 1; i < lines.length; i++) {
+                    const cols = lines[i].split(',').map(c => c.trim());
+                    if (cols.length < 2) continue;
+                    const name = cols[0];
+                    const qtyStr = cols[1];
+                    const qty = parseInt(qtyStr);
+                    if (!name || isNaN(qty) || qty < 0 || findProductIndex(name) !== -1) continue; // Skip invalids/duplicates
+
+                    saveData(productsRef, { name, initialQty: qty });
+                    importedCount++;
+                }
+
+                if (importedCount > 0) {
+                    success.textContent = `Successfully imported ${importedCount} new products!`;
+                    fileInput.value = ''; // Reset file input
+                } else {
+                    error.textContent = 'No valid new products found (check for duplicates or invalid data).';
+                }
+                error.textContent = '';
+            };
+            reader.readAsText(file);
+        });
+
+        // Stock Import (Owner only)
+        document.getElementById('import-btn').addEventListener('click', () => {
+            if (currentUserRole !== ROLES.OWNER) return;
+            const product = document.getElementById('import-prod').value;
+            const qty = parseInt(document.getElementById('import-qty').value);
+            const error = document.getElementById('import-error');
+            if (!product || qty < 1) {
+                error.textContent = 'Select product, qty >= 1.';
+                return;
+            }
+            saveData(importsRef, { product, qty, date: new Date().toISOString().split('T')[0] });
+            document.getElementById('import-qty').value = '';
+            error.textContent = '';
+        });
+
+        // Sale Record (Both, now with price)
+        document.getElementById('sale-btn').addEventListener('click', () => {
+            const product = document.getElementById('sale-prod').value;
+            const qty = parseInt(document.getElementById('sale-qty').value);
+            const price = parseFloat(document.getElementById('sale-price').value);
+            const date = document.getElementById('sale-date').value || new Date().toISOString().split('T')[0];
+            const error = document.getElementById('sale-error');
+            if (!product || qty < 1 || !price || price <= 0) {
+                error.textContent = 'Select product, qty >= 1, and price > 0.';
+                return;
+            }
+            if (qty > getCurrentStock(product)) {
+                error.textContent = `Insufficient stock: ${getCurrentStock(product)}.`;
+                return;
+            }
+            saveData(salesRef, { product, qty, price, date });
+            document.getElementById('sale-qty').value = document.getElementById('sale-price').value = document.getElementById('sale-date').value = '';
+            error.textContent = '';
+        });
+
+        // Default date
+        document.getElementById('sale-date').value = new Date().toISOString().split('T')[0];
+    </script>
+</body>
+</html>
